@@ -13,7 +13,7 @@ use oxideav_vp9::{
 use videoson_core::{
     CodecType, ColorInfo, Packet, PixelFormat, PlaneData, Result, VideoCodecParams, VideoDecoder,
     VideoDecoderOptions, VideoFrame, VideoFramePlanes, VideoOutputFormat, VideoPlane,
-    VideosonError, interleave_uv_nv12, require_plane_len,
+    VideoStreamInfo, VideosonError, interleave_uv_nv12, require_plane_len,
 };
 
 pub struct Vp9Decoder {
@@ -29,6 +29,7 @@ pub struct Vp9Decoder {
     /// reference state this decoder keeps internally — so the value is
     /// latched here instead of re-read per frame.
     color: ColorInfo,
+    stream_info: Option<VideoStreamInfo>,
 }
 
 /// Map a VP9 §7.2.2 `color_config( )` onto H.273 code points.
@@ -242,6 +243,7 @@ impl VideoDecoder for Vp9Decoder {
             queued: VecDeque::new(),
             exec,
             color: ColorInfo::default(),
+            stream_info: None,
         })
     }
 
@@ -259,6 +261,15 @@ impl VideoDecoder for Vp9Decoder {
                 .map_err(|e| VideosonError::Message(alloc::format!("VP9: {e}").into()))?;
             if let Some(frame) = maybe_frame {
                 let vf = convert_frame(frame, packet.pts, &self.opts, self.color)?;
+                self.stream_info = Some(VideoStreamInfo {
+                    codec: CodecType::VP9,
+                    width: vf.width,
+                    height: vf.height,
+                    pixfmt: vf.pixfmt,
+                    bit_depth: vf.bit_depth,
+                    color_info: vf.color_info,
+                    max_reorder_frames: Some(0),
+                });
                 self.queued.push_back(vf);
             }
         }
@@ -278,6 +289,7 @@ impl VideoDecoder for Vp9Decoder {
         self.decoder.set_execution_context(&self.exec);
         self.queued.clear();
         self.color = ColorInfo::default();
+        self.stream_info = None;
         Ok(())
     }
 
@@ -288,5 +300,9 @@ impl VideoDecoder for Vp9Decoder {
             // P010 not supported for VP9; returns Yuv420 or Yuv420-U16 for high-bitdepth
             VideoOutputFormat::P010 => VideoOutputFormat::Yuv420,
         }
+    }
+
+    fn output_params(&self) -> Option<VideoStreamInfo> {
+        self.stream_info
     }
 }

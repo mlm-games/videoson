@@ -9,7 +9,7 @@ pub use videoson_core::{
     CICP_UNSPECIFIED, CodecRegistry, CodecType, ColorInfo, NalFormat, Packet, PixelFormat,
     PlaneData, RegisterableVideoDecoder, Result, SupportedVideoCodec, VideoCodecParams,
     VideoDecoder, VideoDecoderOptions, VideoFrame, VideoFramePlanes, VideoOutputFormat, VideoPlane,
-    VideosonError, interleave_uv_nv12, tight_pack_plane,
+    VideoStreamInfo, VideosonError, interleave_uv_nv12, tight_pack_plane,
 };
 
 pub mod color;
@@ -74,6 +74,6 @@ pub fn default_registry() -> CodecRegistry {
 pub mod prelude {
     pub use videoson_core::{
         CodecRegistry, CodecType, Packet, PixelFormat, Result, VideoCodecParams, VideoDecoder,
-        VideoDecoderOptions, VideoFrame, VideoOutputFormat, VideosonError,
+        VideoDecoderOptions, VideoFrame, VideoOutputFormat, VideoStreamInfo, VideosonError,
     };
 }

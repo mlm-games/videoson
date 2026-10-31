@@ -18,7 +18,8 @@ use oxideav_h265::sps::SeqParameterSet;
 use videoson_core::{
     CICP_UNSPECIFIED, CodecType, ColorInfo, Packet, PixelFormat, PlaneData, Result,
     VideoCodecParams, VideoDecoder, VideoDecoderOptions, VideoFrame, VideoFramePlanes,
-    VideoOutputFormat, VideoPlane, VideosonError, interleave_uv_nv12, require_plane_len,
+    VideoOutputFormat, VideoPlane, VideoStreamInfo, VideosonError, interleave_uv_nv12,
+    require_plane_len,
 };
 
 /// Default output-reorder depth before `sps_max_num_reorder_pics` is
@@ -224,6 +225,7 @@ pub struct OxideH265Decoder {
     ready: VecDeque<VideoFrame>,
     pts_queue: BinaryHeap<Reverse<i64>>,
     flushed: bool,
+    stream_info: Option<VideoStreamInfo>,
 }
 
 impl OxideH265Decoder {
@@ -270,6 +272,19 @@ impl OxideH265Decoder {
             let pic = f.output_picture();
             let mut vf = convert_picture(&pic, pts, &self.opts, self.color)?;
             vf.poc = Some(poc);
+            self.stream_info = Some(VideoStreamInfo {
+                codec: CodecType::H265,
+                width: vf.width,
+                height: vf.height,
+                pixfmt: vf.pixfmt,
+                bit_depth: vf.bit_depth,
+                color_info: vf.color_info,
+                max_reorder_frames: Some(
+                    self.seq
+                        .max_num_reorder_pics()
+                        .map_or(DEFAULT_REORDER, |n| n as usize),
+                ),
+            });
             self.ready.push_back(vf);
         }
         Ok(())
@@ -333,6 +348,7 @@ impl VideoDecoder for OxideH265Decoder {
             ready: VecDeque::new(),
             pts_queue: BinaryHeap::new(),
             flushed: false,
+            stream_info: None,
         })
     }
 
@@ -387,6 +403,7 @@ impl VideoDecoder for OxideH265Decoder {
         self.ready.clear();
         self.pts_queue.clear();
         self.flushed = false;
+        self.stream_info = None;
         Ok(())
     }
 
@@ -396,5 +413,9 @@ impl VideoDecoder for OxideH265Decoder {
             VideoOutputFormat::Native | VideoOutputFormat::Yuv420 => VideoOutputFormat::Yuv420,
             VideoOutputFormat::P010 => VideoOutputFormat::Yuv420,
         }
+    }
+
+    fn output_params(&self) -> Option<VideoStreamInfo> {
+        self.stream_info
     }
 }

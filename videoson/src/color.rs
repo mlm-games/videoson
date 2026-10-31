@@ -50,23 +50,40 @@ pub fn hvcc_color(extradata: &[u8]) -> Option<ColorInfo> {
     videoson_codec_h265::cicp_from_nal_units(&parsed.nal_units)
 }
 
+/// Read colour from a `VPCodecConfigurationBox` (VP Codec ISO Media File
+/// Format Binding §3.3), taking the fixed-layout CICP triple.
+#[cfg(any(feature = "vp8", feature = "vp9"))]
+pub fn vpcc_color(extradata: &[u8]) -> Option<ColorInfo> {
+    let record = strip_box(extradata, b"vpcC")?;
+    let packed = *record.get(6)?;
+    Some(ColorInfo {
+        primaries: *record.get(7)?,
+        transfer: *record.get(8)?,
+        matrix: *record.get(9)?,
+        full_range: packed & 0x01 != 0,
+        signalled: true,
+    })
+}
+
 /// Read colour from `extradata`, choosing the record layout from `codec`.
 ///
 /// `extradata` may be bare or wrapped in its ISO-BMFF box header.
-#[cfg(any(feature = "h264", feature = "h265"))]
+#[cfg(any(feature = "h264", feature = "h265", feature = "vp8", feature = "vp9"))]
 pub fn extradata_color(codec: CodecType, extradata: &[u8]) -> Option<ColorInfo> {
     match codec {
         #[cfg(feature = "h264")]
         CodecType::H264 => avcc_color(extradata),
         #[cfg(feature = "h265")]
         CodecType::H265 => hvcc_color(extradata),
+        #[cfg(any(feature = "vp8", feature = "vp9"))]
+        CodecType::VP8 | CodecType::VP9 => vpcc_color(extradata),
         _ => None,
     }
 }
 
 /// Drop a leading 8-byte box header (4-byte size + 4-byte type) when the
 /// extradata is wrapped in one, as it is inside an `stsd` entry.
-#[cfg(any(feature = "h264", feature = "h265"))]
+#[cfg(any(feature = "h264", feature = "h265", feature = "vp8", feature = "vp9"))]
 fn strip_box<'a>(extradata: &'a [u8], fourcc: &[u8; 4]) -> Option<&'a [u8]> {
     if extradata.len() >= 8 && &extradata[4..8] == fourcc {
         Some(&extradata[8..])
@@ -89,4 +106,29 @@ fn ebsp_to_rbsp(ebsp: &[u8]) -> alloc::vec::Vec<u8> {
         out.push(b);
     }
     out
+}
+
+#[cfg(all(test, any(feature = "vp8", feature = "vp9")))]
+mod tests {
+    use super::vpcc_color;
+
+    const VPCC: [u8; 12] = [
+        0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x09, 0x10, 0x09, 0x00, 0x00,
+    ];
+
+    #[test]
+    fn vpcc_reads_the_fixed_layout() {
+        let color = vpcc_color(&VPCC).expect("vpcC");
+        assert!(color.signalled);
+        assert!(color.full_range);
+        assert_eq!((color.primaries, color.transfer, color.matrix), (9, 16, 9));
+    }
+
+    #[test]
+    fn vpcc_accepts_a_box_header() {
+        let mut boxed = (VPCC.len() as u32 + 8).to_be_bytes().to_vec();
+        boxed.extend_from_slice(b"vpcC");
+        boxed.extend_from_slice(&VPCC);
+        assert_eq!(vpcc_color(&boxed), vpcc_color(&VPCC));
+    }
 }

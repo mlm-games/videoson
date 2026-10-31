@@ -28,7 +28,7 @@ use rav1d_safe::{ColorRange as Rav1dColorRange, Decoder, Frame, Planes, Settings
 use videoson_core::{
     CodecType, ColorInfo as VideosonColorInfo, Packet, RegisterableVideoDecoder, Result,
     SupportedVideoCodec, VideoCodecParams, VideoDecoder, VideoDecoderOptions, VideoFrame,
-    VideoOutputFormat, VideosonError, interleave_uv_nv12,
+    VideoOutputFormat, VideoStreamInfo, VideosonError, interleave_uv_nv12,
 };
 
 pub struct Rav1dSafeDecoder {
@@ -40,6 +40,7 @@ pub struct Rav1dSafeDecoder {
     queued: VecDeque<VideoFrame>,
     pending_pts: VecDeque<Option<i64>>,
     eos_sent: bool,
+    stream_info: Option<VideoStreamInfo>,
 }
 
 /// Extract the config OBUs from an av1C configuration record.
@@ -89,6 +90,7 @@ impl VideoDecoder for Rav1dSafeDecoder {
             queued: VecDeque::new(),
             pending_pts: VecDeque::new(),
             eos_sent: false,
+            stream_info: None,
         })
     }
 
@@ -101,6 +103,7 @@ impl VideoDecoder for Rav1dSafeDecoder {
         match self.decoder.decode(&packet.data) {
             Ok(Some(frame)) => {
                 let vf = self.frame_to_video_frame(&frame, packet.pts)?;
+                self.note_stream_info(&vf);
                 self.queued.push_back(vf);
             }
             Ok(None) => {}
@@ -127,6 +130,7 @@ impl VideoDecoder for Rav1dSafeDecoder {
             for frame in frames {
                 let pts = self.pending_pts.pop_front().flatten();
                 let vf = self.frame_to_video_frame(&frame, pts)?;
+                self.note_stream_info(&vf);
                 self.queued.push_back(vf);
             }
         }
@@ -142,6 +146,7 @@ impl VideoDecoder for Rav1dSafeDecoder {
         self.queued.clear();
         self.pending_pts.clear();
         self.eos_sent = false;
+        self.stream_info = None;
         Ok(())
     }
 
@@ -152,6 +157,10 @@ impl VideoDecoder for Rav1dSafeDecoder {
             // AV1 only supports 8-bit YUV420; reject P010 at construction
             VideoOutputFormat::P010 => VideoOutputFormat::Yuv420,
         }
+    }
+
+    fn output_params(&self) -> Option<VideoStreamInfo> {
+        self.stream_info
     }
 }
 
@@ -181,9 +190,22 @@ impl Rav1dSafeDecoder {
         {
             let pts = self.pending_pts.pop_front().flatten();
             let vf = self.frame_to_video_frame(&frame, pts)?;
+            self.note_stream_info(&vf);
             self.queued.push_back(vf);
         }
         Ok(())
+    }
+
+    fn note_stream_info(&mut self, frame: &VideoFrame) {
+        self.stream_info = Some(VideoStreamInfo {
+            codec: CodecType::AV1,
+            width: frame.width,
+            height: frame.height,
+            pixfmt: frame.pixfmt,
+            bit_depth: frame.bit_depth,
+            color_info: frame.color_info,
+            max_reorder_frames: Some(0),
+        });
     }
 
     fn wants_nv12(&self) -> bool {

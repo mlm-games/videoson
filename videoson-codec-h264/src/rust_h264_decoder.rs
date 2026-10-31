@@ -10,8 +10,8 @@ use rust_h264::nal::{NalUnit, NalUnitType, parse_annex_b, parse_avcc, parse_avcc
 
 use videoson_core::{
     CICP_UNSPECIFIED, CodecType, ColorInfo, NalFormat, Packet, Result, VideoCodecParams,
-    VideoDecoder, VideoDecoderOptions, VideoFrame, VideoOutputFormat, VideosonError,
-    interleave_uv_nv12, require_plane_len,
+    VideoDecoder, VideoDecoderOptions, VideoFrame, VideoOutputFormat, VideoStreamInfo,
+    VideosonError, interleave_uv_nv12, require_plane_len,
 };
 
 struct OrderedFrame {
@@ -58,6 +58,47 @@ fn cicp_from_sps_nal(nal: &NalUnit<'_>) -> Option<ColorInfo> {
     cicp_from_sps_rbsp(&nal.rbsp)
 }
 
+fn reorder_from_sps_rbsp(rbsp: &[u8]) -> Option<Option<usize>> {
+    let sps = Sps::parse(rbsp).ok()?;
+    Some(
+        sps.vui
+            .and_then(|vui| vui.bitstream_restriction)
+            .map(|restriction| restriction.max_num_reorder_frames as usize),
+    )
+}
+
+fn reorder_from_sps_nal(nal: &NalUnit<'_>) -> Option<Option<usize>> {
+    if !matches!(nal.nal_unit_type, NalUnitType::Sps) {
+        return None;
+    }
+    reorder_from_sps_rbsp(&nal.rbsp)
+}
+
+fn strip_avcc_box(extradata: &[u8]) -> &[u8] {
+    if extradata.len() >= 8 && &extradata[4..8] == b"avcC" {
+        &extradata[8..]
+    } else {
+        extradata
+    }
+}
+
+/// Display-order hold-back signalled by an `AVCDecoderConfigurationRecord`.
+///
+/// `None` when the record cannot be parsed. A parsed record without a
+/// `bitstream_restriction` block reports `Some(0)`, the value callers have
+/// always used when the stream does not state a hold-back.
+pub fn avcc_reorder_depth(extradata: &[u8]) -> Option<usize> {
+    let config = parse_avcc_config(strip_avcc_box(extradata)).ok()?;
+    Some(
+        config
+            .sps_nals
+            .first()
+            .and_then(reorder_from_sps_nal)
+            .flatten()
+            .unwrap_or(0),
+    )
+}
+
 pub struct RustH264Decoder {
     params: VideoCodecParams,
     opts: VideoDecoderOptions,
@@ -70,6 +111,8 @@ pub struct RustH264Decoder {
     idr_count: u32,
     in_idr_picture: bool,
     pending_pts: Option<i64>,
+    max_reorder_frames: Option<usize>,
+    stream_info: Option<VideoStreamInfo>,
 }
 
 impl RustH264Decoder {
@@ -185,6 +228,15 @@ impl RustH264Decoder {
         };
 
         let frame = frame.with_color_info(self.color);
+        self.stream_info = Some(VideoStreamInfo {
+            codec: CodecType::H264,
+            width: frame.width,
+            height: frame.height,
+            pixfmt: frame.pixfmt,
+            bit_depth: frame.bit_depth,
+            color_info: frame.color_info,
+            max_reorder_frames: self.max_reorder_frames,
+        });
 
         let gop = self.idr_count;
         self.pending.push(OrderedFrame { gop, poc, frame });
@@ -255,6 +307,9 @@ impl RustH264Decoder {
         if let Some(color) = cicp_from_sps_nal(nal) {
             self.color = color;
         }
+        if let Some(depth) = reorder_from_sps_nal(nal) {
+            self.max_reorder_frames = depth;
+        }
 
         match self.dec.decode_nal(nal) {
             Ok(Some(frame)) => {
@@ -298,18 +353,15 @@ impl RustH264Decoder {
             return Ok(());
         }
 
-        let payload: &[u8] =
-            if self.params.extradata.len() >= 8 && &self.params.extradata[4..8] == b"avcC" {
-                &self.params.extradata[8..]
-            } else {
-                self.params.extradata.as_slice()
-            };
-
+        let payload = strip_avcc_box(&self.params.extradata);
         let cfg = parse_avcc_config(payload).map_err(Self::map_err)?;
         self.avcc_length_size = Some(cfg.length_size);
 
         if let Some(color) = cfg.sps_nals.first().and_then(cicp_from_sps_nal) {
             self.color = color;
+        }
+        if let Some(depth) = cfg.sps_nals.first().and_then(reorder_from_sps_nal) {
+            self.max_reorder_frames = depth;
         }
 
         for nal in cfg.sps_nals.iter().chain(cfg.pps_nals.iter()) {
@@ -356,6 +408,8 @@ impl VideoDecoder for RustH264Decoder {
             idr_count: 0,
             in_idr_picture: false,
             pending_pts: None,
+            max_reorder_frames: None,
+            stream_info: None,
         };
 
         if matches!(me.nal_format, NalFormat::Avcc { .. }) {
@@ -398,6 +452,8 @@ impl VideoDecoder for RustH264Decoder {
         self.pending_pts = None;
         self.avcc_length_size = None;
         self.color = ColorInfo::default();
+        self.max_reorder_frames = None;
+        self.stream_info = None;
 
         if matches!(self.nal_format, NalFormat::Avcc { .. }) {
             self.prime_with_avcc_extradata()?;
@@ -410,5 +466,115 @@ impl VideoDecoder for RustH264Decoder {
         // PixelFormat::Gray, not Yuv420. requested_output_format() returns
         // the *requested* format; check the frame's pixfmt for actual format.
         VideoOutputFormat::Yuv420
+    }
+
+    fn output_params(&self) -> Option<VideoStreamInfo> {
+        self.stream_info
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::avcc_reorder_depth;
+    use alloc::vec::Vec;
+
+    struct BitWriter {
+        bytes: Vec<u8>,
+        bits: usize,
+    }
+
+    impl BitWriter {
+        fn new() -> Self {
+            Self {
+                bytes: Vec::new(),
+                bits: 0,
+            }
+        }
+
+        fn bit(&mut self, value: u32) {
+            if self.bits % 8 == 0 {
+                self.bytes.push(0);
+            }
+            if value & 1 != 0 {
+                let index = self.bytes.len() - 1;
+                self.bytes[index] |= 1 << (7 - self.bits % 8);
+            }
+            self.bits += 1;
+        }
+
+        fn bits(&mut self, value: u32, count: u32) {
+            for shift in (0..count).rev() {
+                self.bit((value >> shift) & 1);
+            }
+        }
+
+        fn ue(&mut self, value: u32) {
+            let code = value + 1;
+            let count = 32 - code.leading_zeros();
+            for _ in 1..count {
+                self.bit(0);
+            }
+            self.bits(code, count);
+        }
+    }
+
+    fn sps(max_reorder_frames: u32) -> Vec<u8> {
+        let mut w = BitWriter::new();
+        w.bits(66, 8);
+        w.bits(0, 8);
+        w.bits(40, 8);
+        w.ue(0); // seq_parameter_set_id
+        w.ue(0); // log2_max_frame_num_minus4
+        w.ue(0); // pic_order_cnt_type
+        w.ue(0); // log2_max_pic_order_cnt_lsb_minus4
+        w.ue(1); // max_num_ref_frames
+        w.bit(0); // gaps_in_frame_num_value_allowed_flag
+        w.ue(79); // pic_width_in_mbs_minus1
+        w.ue(44); // pic_height_in_map_units_minus1
+        w.bit(1); // frame_mbs_only_flag
+        w.bit(1); // direct_8x8_inference_flag
+        w.bit(0); // frame_cropping_flag
+        w.bit(1); // vui_parameters_present_flag
+        w.bit(0); // aspect_ratio_info_present_flag
+        w.bit(0); // overscan_info_present_flag
+        w.bit(0); // video_signal_type_present_flag
+        w.bit(0); // chroma_loc_info_present_flag
+        w.bit(0); // timing_info_present_flag
+        w.bit(0); // nal_hrd_parameters_present_flag
+        w.bit(0); // vcl_hrd_parameters_present_flag
+        w.bit(0); // pic_struct_present_flag
+        w.bit(1); // bitstream_restriction_flag
+        w.bit(1); // motion_vectors_over_pic_boundaries_flag
+        w.ue(0); // max_bytes_per_pic_denom
+        w.ue(0); // max_bits_per_mb_denom
+        w.ue(0); // log2_max_mv_length_horizontal
+        w.ue(0); // log2_max_mv_length_vertical
+        w.ue(max_reorder_frames);
+        w.ue(4); // max_dec_frame_buffering
+        w.bytes
+    }
+
+    fn avcc(sps: &[u8], boxed: bool) -> Vec<u8> {
+        let mut nal = alloc::vec![0x67];
+        nal.extend_from_slice(sps);
+        let mut record = alloc::vec![1, 66, 0, 40, 0xFF, 0xE1];
+        record.extend_from_slice(&(nal.len() as u16).to_be_bytes());
+        record.extend_from_slice(&nal);
+        record.push(0);
+        if boxed {
+            let mut out = (record.len() as u32 + 8).to_be_bytes().to_vec();
+            out.extend_from_slice(b"avcC");
+            out.extend_from_slice(&record);
+            out
+        } else {
+            record
+        }
+    }
+
+    #[test]
+    fn reads_max_num_reorder_frames() {
+        let record = avcc(&sps(2), false);
+        assert_eq!(avcc_reorder_depth(&record), Some(2));
+        assert_eq!(avcc_reorder_depth(&avcc(&sps(0), true)), Some(0));
     }
 }

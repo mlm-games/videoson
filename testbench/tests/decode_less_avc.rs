@@ -4,10 +4,11 @@ use less_avc::LessEncoder;
 
 use videoson_codec_h264::H264Decoder;
 use videoson_core::{
-    CodecType, NalFormat, Packet, PlaneData, VideoCodecParams, VideoDecoder, VideoDecoderOptions,
+    CodecType, NalFormat, Packet, PixelFormat, PlaneData, VideoCodecParams, VideoDecoder,
+    VideoDecoderOptions,
 };
 
-use testbench::{gen_mono12, gen_mono8, gen_yuv4208, OwnedImage};
+use testbench::{OwnedImage, gen_mono8, gen_mono12, gen_yuv4208};
 
 fn plane_u8(frame: &videoson_core::VideoFrame, idx: usize) -> (&[u8], usize) {
     let p = &frame.plane_data[idx];
@@ -56,6 +57,30 @@ fn encode_two_frames(img1: &OwnedImage, img2: &OwnedImage) -> Result<Vec<u8>> {
     stream.extend_from_slice(&nal2.to_annex_b_data());
 
     Ok(stream)
+}
+
+#[test]
+fn h264_output_params_describe_the_stream() -> Result<()> {
+    let img1 = gen_yuv4208(32, 32, false)?;
+    let img2 = gen_yuv4208(32, 32, true)?;
+    let stream = encode_two_frames(&img1, &img2)?;
+
+    let mut params = VideoCodecParams::new(CodecType::H264);
+    params.nal_format = Some(NalFormat::AnnexB);
+    params.coded_width = 32;
+    params.coded_height = 32;
+    let mut decoder = H264Decoder::try_new(&params, &VideoDecoderOptions::default())?;
+    assert!(decoder.output_params().is_none());
+
+    decoder.send_packet(&Packet::new(0, stream))?;
+    decoder.send_eos()?;
+    let frame = decoder.receive_frame()?.expect("no frame decoded");
+    let info = decoder.output_params().expect("missing output params");
+    assert_eq!((info.width, info.height), (frame.width, frame.height));
+    assert_eq!(info.pixfmt, PixelFormat::Yuv420);
+    assert_eq!(info.bit_depth, 8);
+    assert_eq!(info.max_reorder_frames, None);
+    Ok(())
 }
 
 #[test]

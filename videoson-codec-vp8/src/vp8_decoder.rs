@@ -6,7 +6,7 @@ use oxideav_vp8::state::Vp8DecoderState;
 
 use videoson_core::{
     CodecType, Packet, Result, VideoCodecParams, VideoDecoder, VideoDecoderOptions, VideoFrame,
-    VideoOutputFormat, VideosonError, interleave_uv_nv12,
+    VideoOutputFormat, VideoStreamInfo, VideosonError, interleave_uv_nv12,
 };
 
 /// VP8 reports no colour, and its bitstream cannot be made to.
@@ -34,6 +34,7 @@ pub struct Vp8Decoder {
     opts: VideoDecoderOptions,
     dec: Vp8DecoderState,
     queued: VecDeque<VideoFrame>,
+    stream_info: Option<VideoStreamInfo>,
 }
 
 impl Vp8Decoder {
@@ -41,7 +42,11 @@ impl Vp8Decoder {
         matches!(self.opts.output_format, VideoOutputFormat::Nv12)
     }
 
-    fn push_frame(&mut self, f: oxideav_vp8::decoder::Vp8DecodedFrame, pts: Option<i64>) -> Result<()> {
+    fn push_frame(
+        &mut self,
+        f: oxideav_vp8::decoder::Vp8DecodedFrame,
+        pts: Option<i64>,
+    ) -> Result<()> {
         let w = f.width as usize;
         let h = f.height as usize;
         let cw = (w + 1) / 2;
@@ -56,17 +61,22 @@ impl Vp8Decoder {
             ));
         }
 
-        if self.wants_nv12() {
+        let frame = if self.wants_nv12() {
             let uv = interleave_uv_nv12(&f.u, cw, &f.v, cw, cw, ch)?;
-            self.queued.push_back(
-                VideoFrame::new_nv12_u8(f.width, f.height, w, cw * 2, f.y, uv).with_pts(pts),
-            );
+            VideoFrame::new_nv12_u8(f.width, f.height, w, cw * 2, f.y, uv).with_pts(pts)
         } else {
-            self.queued.push_back(
-                VideoFrame::new_yuv420_u8(f.width, f.height, w, cw, cw, f.y, f.u, f.v)
-                    .with_pts(pts),
-            );
-        }
+            VideoFrame::new_yuv420_u8(f.width, f.height, w, cw, cw, f.y, f.u, f.v).with_pts(pts)
+        };
+        self.stream_info = Some(VideoStreamInfo {
+            codec: CodecType::VP8,
+            width: frame.width,
+            height: frame.height,
+            pixfmt: frame.pixfmt,
+            bit_depth: frame.bit_depth,
+            color_info: frame.color_info,
+            max_reorder_frames: Some(0),
+        });
+        self.queued.push_back(frame);
         Ok(())
     }
 }
@@ -93,6 +103,7 @@ impl VideoDecoder for Vp8Decoder {
             opts: *opts,
             dec,
             queued: VecDeque::new(),
+            stream_info: None,
         })
     }
 
@@ -128,6 +139,7 @@ impl VideoDecoder for Vp8Decoder {
             None => Vp8DecoderState::new(),
         };
         self.queued.clear();
+        self.stream_info = None;
         Ok(())
     }
 
@@ -137,5 +149,9 @@ impl VideoDecoder for Vp8Decoder {
             VideoOutputFormat::Native | VideoOutputFormat::Yuv420 => VideoOutputFormat::Yuv420,
             VideoOutputFormat::P010 => VideoOutputFormat::Yuv420,
         }
+    }
+
+    fn output_params(&self) -> Option<VideoStreamInfo> {
+        self.stream_info
     }
 }

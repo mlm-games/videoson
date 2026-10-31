@@ -2,7 +2,7 @@ extern crate alloc;
 
 use alloc::vec::Vec;
 
-use crate::{Packet, Result, VideoFrame};
+use crate::{ColorInfo, Packet, Result, VideoFrame};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -73,6 +73,27 @@ impl VideoCodecParams {
             nal_format: None,
         }
     }
+}
+
+/// Description of the frames a decoder emits.
+///
+/// Stream-level properties belong to the stream, not to every frame. A
+/// decoder returns this once it has parsed enough of the bitstream to state
+/// them, and updates it when the stream changes shape. Width and height are
+/// the output (cropped) dimensions, `pixfmt` and `bit_depth` describe the
+/// decoder's current output, and `max_reorder_frames` is the display-order
+/// hold-back when the bitstream states one. Per-frame fields remain
+/// authoritative for exceptions such as a monochrome picture inside a 4:2:0
+/// stream.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VideoStreamInfo {
+    pub codec: CodecType,
+    pub width: u32,
+    pub height: u32,
+    pub pixfmt: PixelFormat,
+    pub bit_depth: u8,
+    pub color_info: ColorInfo,
+    pub max_reorder_frames: Option<usize>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -153,5 +174,14 @@ pub trait VideoDecoder {
     /// `plane_data`) to determine the per-frame pixel format.
     fn requested_output_format(&self) -> VideoOutputFormat {
         VideoOutputFormat::Native
+    }
+
+    /// Description of the frames this decoder emits, when known.
+    ///
+    /// Returns `None` before the decoder has seen enough of the stream to
+    /// describe its output. The value can change mid-stream, for example when
+    /// a resolution switch or a new sequence parameter set arrives.
+    fn output_params(&self) -> Option<VideoStreamInfo> {
+        None
     }
 }

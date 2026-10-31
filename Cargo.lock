@@ -310,15 +310,15 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
 name = "oxideav-bitstream"
-version = "0.0.2"
+version = "0.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "776a36e8f0011eaacfb833e8e5b978609babb1f94e204f9c7d996bff3fe4f06c"
+checksum = "431fec610d1aef56201e684e32345882af7de42002a024c041c8dc69354df22f"
 
 [[package]]
 name = "oxideav-core"
-version = "0.1.40"
+version = "0.1.42"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "64502aa4210ff04a5d574ca86f2c22e064a6c3bda812914b138c777e8ce6b023"
+checksum = "16003ef2cd554e10f0c451d7a74b4c56b32473d50c174aefb3bdbe4139b9c14d"
 dependencies = [
  "bytemuck",
  "serde_json",
@@ -327,9 +327,9 @@ dependencies = [
 
 [[package]]
 name = "oxideav-h264"
-version = "0.1.9"
+version = "0.1.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6757ee6e7db4622536409825bec9fda8642e8225f8e49fb9331d995e9e357322"
+checksum = "73fc1df7eed7eefed196fc62ca06f97acdbd469cef208d6403ac643ca8fe56db"
 dependencies = [
  "oxideav-core",
  "thiserror",
@@ -337,9 +337,9 @@ dependencies = [
 
 [[package]]
 name = "oxideav-h265"
-version = "0.0.15"
+version = "0.0.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1b3361cbebe79d6b5fbcc8c36dede89acf3ce8b5d1b28f673f43f98760d5dc46"
+checksum = "0e3a6b34d2c009977b06424cc1cede2fdf5a54b4ff63848a5b9e0deed3433d16"
 dependencies = [
  "oxideav-core",
 ]
@@ -352,9 +352,9 @@ checksum = "506f2495a728488c2fee1ee54bc7f819ca934dc3246369b4100c83848f057852"
 
 [[package]]
 name = "oxideav-vp9"
-version = "0.0.13"
+version = "0.0.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "01151d83fdb9dc1183ea47117e76a17421f8c08b9716506f61eccc493bb70d2c"
+checksum = "8393dcba264eff599aab26a41d1a296eeeed556f0b34d06df52b0d1889fa7732"
 dependencies = [
  "oxideav-core",
 ]
@@ -765,7 +765,7 @@ checksum = "ba73ea9cf16a25df0c8caa16c51acb937d5712a8429db78a3ee29d5dcacd3a65"
 
 [[package]]
 name = "videoson"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "oxideav-h265",
  "videoson-codec-h264",
@@ -780,7 +780,7 @@ dependencies = [
 
 [[package]]
 name = "videoson-codec-h264"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "oxideav-h264",
  "rust_h264",
@@ -789,7 +789,7 @@ dependencies = [
 
 [[package]]
 name = "videoson-codec-h265"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "oxideav-core",
  "oxideav-h265",
@@ -799,7 +799,7 @@ dependencies = [
 
 [[package]]
 name = "videoson-codec-rav1d"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "rav1d-safe",
  "videoson-core",
@@ -807,7 +807,7 @@ dependencies = [
 
 [[package]]
 name = "videoson-codec-vp8"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "oxideav-vp8",
  "videoson-core",
@@ -815,7 +815,7 @@ dependencies = [
 
 [[package]]
 name = "videoson-codec-vp9"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "oxideav-core",
  "oxideav-vp9",
@@ -824,15 +824,15 @@ dependencies = [
 
 [[package]]
 name = "videoson-common"
-version = "0.7.0"
+version = "0.7.1"
 
 [[package]]
 name = "videoson-core"
-version = "0.7.0"
+version = "0.7.1"
 
 [[package]]
 name = "videoson-format-ivf"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "oxideav-bitstream",
  "videoson-common",
