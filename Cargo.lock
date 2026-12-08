@@ -310,15 +310,15 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
 name = "oxideav-bitstream"
-version = "0.0.3"
+version = "0.0.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "431fec610d1aef56201e684e32345882af7de42002a024c041c8dc69354df22f"
+checksum = "8aff5f42659a469b614ca8b77203882b3f28ddd60f901c94e50007f8a962cc59"
 
 [[package]]
 name = "oxideav-core"
-version = "0.1.42"
+version = "0.1.43"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "16003ef2cd554e10f0c451d7a74b4c56b32473d50c174aefb3bdbe4139b9c14d"
+checksum = "ce90bfbe978dfc46d0c98d137b7c4566ac8eaae8c9209585eb53a8aedb0ef53c"
 dependencies = [
  "bytemuck",
  "serde_json",
@@ -327,34 +327,33 @@ dependencies = [
 
 [[package]]
 name = "oxideav-h264"
-version = "0.1.10"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "73fc1df7eed7eefed196fc62ca06f97acdbd469cef208d6403ac643ca8fe56db"
+checksum = "2f504d8bac39342a928b0744555ccfed0784ba0dc6ae81532d1823c9cc0770a1"
 dependencies = [
- "oxideav-core",
  "thiserror",
 ]
 
 [[package]]
 name = "oxideav-h265"
-version = "0.0.16"
+version = "0.0.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0e3a6b34d2c009977b06424cc1cede2fdf5a54b4ff63848a5b9e0deed3433d16"
+checksum = "2e2640e118ae32fe76add012ba937242713b2660077696c5b6c5ac4e3482a494"
 dependencies = [
  "oxideav-core",
 ]
 
 [[package]]
 name = "oxideav-vp8"
-version = "0.2.7"
+version = "0.2.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "506f2495a728488c2fee1ee54bc7f819ca934dc3246369b4100c83848f057852"
+checksum = "7c7e8dcf49bffa8c7dedbe4b040291ff4df3d5e2f863f40d51789ee642b99d15"
 
 [[package]]
 name = "oxideav-vp9"
-version = "0.0.14"
+version = "0.0.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8393dcba264eff599aab26a41d1a296eeeed556f0b34d06df52b0d1889fa7732"
+checksum = "5e612718ad22703e536b92053ec5762430a69aa80bc1fc72a23b824cac50aab0"
 dependencies = [
  "oxideav-core",
 ]
@@ -500,9 +499,9 @@ checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
 
 [[package]]
 name = "rust_h264"
-version = "0.4.0"
+version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fbedf5e104105e8783a77926f1e212ea37e78fd3b38b2c928938a283d083d6f1"
+checksum = "49a852e1544c48fba7d072620420c602f195092e3774655584ef5e4e6fd056a9"
 
 [[package]]
 name = "rustversion"
@@ -765,7 +764,7 @@ checksum = "ba73ea9cf16a25df0c8caa16c51acb937d5712a8429db78a3ee29d5dcacd3a65"
 
 [[package]]
 name = "videoson"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "oxideav-h265",
  "videoson-codec-h264",
@@ -780,7 +779,7 @@ dependencies = [
 
 [[package]]
 name = "videoson-codec-h264"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "oxideav-h264",
  "rust_h264",
@@ -789,7 +788,7 @@ dependencies = [
 
 [[package]]
 name = "videoson-codec-h265"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "oxideav-core",
  "oxideav-h265",
@@ -799,7 +798,7 @@ dependencies = [
 
 [[package]]
 name = "videoson-codec-rav1d"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "rav1d-safe",
  "videoson-core",
@@ -807,7 +806,7 @@ dependencies = [
 
 [[package]]
 name = "videoson-codec-vp8"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "oxideav-vp8",
  "videoson-core",
@@ -815,7 +814,7 @@ dependencies = [
 
 [[package]]
 name = "videoson-codec-vp9"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "oxideav-core",
  "oxideav-vp9",
@@ -824,15 +823,15 @@ dependencies = [
 
 [[package]]
 name = "videoson-common"
-version = "0.7.1"
+version = "0.7.2"
 
 [[package]]
 name = "videoson-core"
-version = "0.7.1"
+version = "0.7.2"
 
 [[package]]
 name = "videoson-format-ivf"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "oxideav-bitstream",
  "videoson-common",

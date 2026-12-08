@@ -9,9 +9,10 @@ use rust_h264::decoder::Decoder as Inner;
 use rust_h264::nal::{NalUnit, NalUnitType, parse_annex_b, parse_avcc, parse_avcc_config};
 
 use videoson_core::{
-    CICP_UNSPECIFIED, CodecType, ColorInfo, NalFormat, Packet, Result, VideoCodecParams,
-    VideoDecoder, VideoDecoderOptions, VideoFrame, VideoOutputFormat, VideoStreamInfo,
-    VideosonError, interleave_uv_nv12, require_plane_len,
+    CICP_UNSPECIFIED, CodecType, ColorInfo, NalFormat, Packet, PixelFormat, PlaneData, Result,
+    VideoCodecParams, VideoDecoder, VideoDecoderOptions, VideoFrame, VideoFramePlanes,
+    VideoOutputFormat, VideoPlane, VideoStreamInfo, VideosonError, interleave_uv_nv12,
+    require_plane_len,
 };
 
 struct OrderedFrame {
@@ -125,6 +126,99 @@ impl RustH264Decoder {
     }
 
     fn push_frame(&mut self, f: rust_h264::decoder::Frame, pts: Option<i64>) -> Result<()> {
+        let poc = f.pic_order_cnt;
+        let frame = if f.bit_depth > 8 {
+            self.frame_u16(&f, pts)?
+        } else {
+            self.frame_u8(&f, pts)?
+        };
+        let frame = frame.with_color_info(self.color);
+        self.stream_info = Some(VideoStreamInfo {
+            codec: CodecType::H264,
+            width: frame.width,
+            height: frame.height,
+            pixfmt: frame.pixfmt,
+            bit_depth: frame.bit_depth,
+            color_info: frame.color_info,
+            max_reorder_frames: self.max_reorder_frames,
+        });
+        let gop = self.idr_count;
+        self.pending.push(OrderedFrame { gop, poc, frame });
+        Ok(())
+    }
+
+    fn frame_u16(
+        &self,
+        f: &rust_h264::decoder::Frame,
+        pts: Option<i64>,
+    ) -> Result<VideoFrame> {
+        let w = f.width as usize;
+        let h = f.height as usize;
+        if f.y.len() < w * h * 2 {
+            return Err(VideosonError::InvalidData(
+                "H.264: decoded Y plane smaller than expected dimensions",
+            ));
+        }
+        let to_u16 = |bytes: &[u8], want: usize| -> Vec<u16> {
+            let n = core::cmp::min(bytes.len() / 2, want);
+            bytes[..n * 2]
+                .chunks_exact(2)
+                .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                .collect()
+        };
+        let y = to_u16(&f.y, w * h);
+        if f.u.is_empty() && f.v.is_empty() {
+            return Ok(VideoFrame {
+                width: f.width,
+                height: f.height,
+                planes: VideoFramePlanes::Mono,
+                pixfmt: PixelFormat::Gray,
+                bit_depth: f.bit_depth,
+                pts,
+                plane_data: alloc::vec![VideoPlane {
+                    stride: w,
+                    data: PlaneData::U16(y),
+                }],
+                color_info: ColorInfo::default(),
+                poc: None,
+            });
+        }
+        let cw = (w + 1) / 2;
+        let is_420 = matches!(f.chroma_format, rust_h264::decoder::ChromaFormat::Yuv420);
+        let ch = if is_420 { (h + 1) / 2 } else { h };
+        let chroma_samples = cw * ch;
+        let grey = 1u16 << (f.bit_depth - 1);
+        let conv = |bytes: &[u8]| -> Result<Vec<u16>> {
+            if self.opts.tolerate_truncated_chroma {
+                let mut out = to_u16(bytes, chroma_samples);
+                out.resize(chroma_samples, grey);
+                Ok(out)
+            } else {
+                require_plane_len(
+                    bytes.len() / 2,
+                    cw,
+                    cw,
+                    ch,
+                    "H.264: chroma plane too short",
+                )?;
+                Ok(to_u16(bytes, chroma_samples))
+            }
+        };
+        let u = conv(&f.u)?;
+        let v = conv(&f.v)?;
+        let frame = if is_420 {
+            VideoFrame::new_yuv420_u16(f.width, f.height, w, cw, cw, y, u, v, f.bit_depth)
+        } else {
+            VideoFrame::new_yuv422_u16(f.width, f.height, w, cw, cw, y, u, v, f.bit_depth)
+        };
+        Ok(frame.with_pts(pts))
+    }
+
+    fn frame_u8(
+        &self,
+        f: &rust_h264::decoder::Frame,
+        pts: Option<i64>,
+    ) -> Result<VideoFrame> {
         let w = f.width as usize;
         let h = f.height as usize;
 
@@ -134,14 +228,14 @@ impl RustH264Decoder {
             ));
         }
         let y_visible = &f.y[..w * h];
-        let poc = f.pic_order_cnt;
 
         let is_mono = f.u.is_empty() && f.v.is_empty();
         let frame = if is_mono {
             VideoFrame::new_mono_u8(f.width, f.height, w, y_visible.to_vec()).with_pts(pts)
         } else {
             let cw = (w + 1) / 2;
-            let ch = (h + 1) / 2;
+            let is_420 = matches!(f.chroma_format, rust_h264::decoder::ChromaFormat::Yuv420);
+            let ch = if is_420 { (h + 1) / 2 } else { h };
             let chroma_samples = cw * ch;
             // Treat this as monochrome even without tolerate_truncated_chroma.
             let floor_samples = (w / 2) * (h / 2);
@@ -151,16 +245,6 @@ impl RustH264Decoder {
             {
                 VideoFrame::new_mono_u8(f.width, f.height, w, y_visible.to_vec()).with_pts(pts)
             } else {
-                // Non-4:2:0 detection: if U/V plane byte count implies a chroma
-                // height greater than ch (4:2:2 or 4:4:4), reject.
-                if (!f.u.is_empty() && (f.u.len() / cw.max(1)) > ch)
-                    || (!f.v.is_empty() && (f.v.len() / cw.max(1)) > ch)
-                {
-                    return Err(VideosonError::Unsupported(
-                        "H.264: only 4:2:0 chroma is supported",
-                    ));
-                }
-
                 // Chroma plane validation (strict by default).
                 if self.opts.tolerate_truncated_chroma {
                     let mut u_buf = alloc::vec![0u8; chroma_samples];
@@ -171,7 +255,7 @@ impl RustH264Decoder {
                     let v_copy = core::cmp::min(f.v.len(), chroma_samples);
                     v_buf[..v_copy].copy_from_slice(&f.v[..v_copy]);
 
-                    if self.wants_nv12() {
+                    if is_420 && self.wants_nv12() {
                         let uv = interleave_uv_nv12(&u_buf, cw, &v_buf, cw, cw, ch)?;
                         VideoFrame::new_nv12_u8(
                             f.width,
@@ -182,8 +266,20 @@ impl RustH264Decoder {
                             uv,
                         )
                         .with_pts(pts)
-                    } else {
+                    } else if is_420 {
                         VideoFrame::new_yuv420_u8(
+                            f.width,
+                            f.height,
+                            w,
+                            cw,
+                            cw,
+                            y_visible.to_vec(),
+                            u_buf,
+                            v_buf,
+                        )
+                        .with_pts(pts)
+                    } else {
+                        VideoFrame::new_yuv422_u8(
                             f.width,
                             f.height,
                             w,
@@ -199,7 +295,7 @@ impl RustH264Decoder {
                     require_plane_len(f.u.len(), cw, cw, ch, "H.264: U plane too short")?;
                     require_plane_len(f.v.len(), cw, cw, ch, "H.264: V plane too short")?;
 
-                    if self.wants_nv12() {
+                    if is_420 && self.wants_nv12() {
                         let uv = interleave_uv_nv12(&f.u, cw, &f.v, cw, cw, ch)?;
                         VideoFrame::new_nv12_u8(
                             f.width,
@@ -210,8 +306,20 @@ impl RustH264Decoder {
                             uv,
                         )
                         .with_pts(pts)
-                    } else {
+                    } else if is_420 {
                         VideoFrame::new_yuv420_u8(
+                            f.width,
+                            f.height,
+                            w,
+                            cw,
+                            cw,
+                            y_visible.to_vec(),
+                            f.u.to_vec(),
+                            f.v.to_vec(),
+                        )
+                        .with_pts(pts)
+                    } else {
+                        VideoFrame::new_yuv422_u8(
                             f.width,
                             f.height,
                             w,
@@ -226,21 +334,7 @@ impl RustH264Decoder {
                 }
             }
         };
-
-        let frame = frame.with_color_info(self.color);
-        self.stream_info = Some(VideoStreamInfo {
-            codec: CodecType::H264,
-            width: frame.width,
-            height: frame.height,
-            pixfmt: frame.pixfmt,
-            bit_depth: frame.bit_depth,
-            color_info: frame.color_info,
-            max_reorder_frames: self.max_reorder_frames,
-        });
-
-        let gop = self.idr_count;
-        self.pending.push(OrderedFrame { gop, poc, frame });
-        Ok(())
+        Ok(frame)
     }
 
     fn flush_ready_frames(&mut self) {

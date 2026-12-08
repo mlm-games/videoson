@@ -138,9 +138,8 @@ fn decode_less_avc_mono8_cropped_odd_dims() -> Result<()> {
     Ok(())
 }
 
-/// NOTE: rust_h264 v0.4.0 does not support >8-bit output (Frame stores
-/// planes as Vec<u8> only). This test requires a decoder that supports
-/// 12-bit output. Left as a placeholder for when such support is added.
+/// NOTE: rust_h264 supports up to 10-bit output; 12-bit H.264 remains
+/// unsupported. Left as a placeholder for when such support is added.
 #[test]
 #[ignore = "requires >8-bit H.264 decoder support"]
 fn decode_less_avc_mono12_one_frame() -> Result<()> {
